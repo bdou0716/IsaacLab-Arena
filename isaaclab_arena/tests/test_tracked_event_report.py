@@ -49,6 +49,61 @@ def test_event_measurements_render_inside_occurrences_and_escape_values(tmp_path
     assert "<script>alert(1)</script>" not in text
 
 
+def test_event_measurements_stay_separate_from_completion_sequences(tmp_path):
+    run = tmp_path / "observations_pi0"
+    run.mkdir()
+    transitions = [
+        ("left", 0, "lift", 4),
+        ("right", 0, "grasp", 4),
+        ("left", 1, "place", 7),
+    ]
+    record = {
+        "env_id": 0,
+        "episode_in_env": 0,
+        "success": False,
+        "progress": {
+            "criteria_by_name": {
+                "reach": {
+                    "score": 0.75,
+                    "is_complete": False,
+                    "total_sequences": 2,
+                    "active_predicates": {"left": None, "right": "release"},
+                },
+            },
+            "events": [
+                {
+                    "criteria_name": "reach",
+                    "sequence_name": sequence,
+                    "predicate_index": index,
+                    "predicate_name": predicate,
+                    "step": step,
+                }
+                for sequence, index, predicate, step in transitions
+            ],
+            "tracked_event_names": ["lift_sample"],
+            "tracked_events": [{"name": "lift_sample", "step": 4, "details": {"height_m": 0.375}}],
+        },
+    }
+    (run / "episode_results_rebuild0.jsonl").write_text(json.dumps(record) + "\n", encoding="utf-8")
+    build_report(tmp_path, policy_suffixes=("pi0",))
+
+    task_page = (tmp_path / "report" / "task_observations.html").read_text(encoding="utf-8")
+    left_progress = task_page.split("<h3>reach/left</h3>", 1)[1].split('<p class="note">', 1)[0]
+    right_progress = task_page.split("<h3>reach/right</h3>", 1)[1].split('<p class="note">', 1)[0]
+    assert '<span class="name">lift</span><span class="value">1 &middot; 100%</span>' in left_progress
+    assert '<span class="name">place</span><span class="value">1 &middot; 100%</span>' in left_progress
+    assert '<span class="name">grasp</span><span class="value">1 &middot; 100%</span>' in right_progress
+    assert "grasp" not in left_progress
+    assert "lift" not in right_progress and "place" not in right_progress
+
+    run_page = (tmp_path / "report" / "job_observations_pi0.html").read_text(encoding="utf-8")
+    before, tracked_section = run_page.split("<summary>Tracked occurrences</summary>", 1)
+    occurrences, after = tracked_section.split("</details>", 1)
+    measurement_row = "<tr><td>lift_sample</td><td>4</td><td>height_m</td><td>0.375</td></tr>"
+    assert occurrences.count(measurement_row) == 1
+    assert "height_m" not in task_page + before + after
+
+
 def test_empty_or_missing_details_preserve_legacy_occurrence_html():
     episode = EpisodeSummary(
         identity=EpisodeIdentity("episode_results_rebuild0.jsonl", 0, 0, 0),
